@@ -1,3 +1,5 @@
+import pytest
+
 from deepeval.metrics import GEval
 from deepeval.metrics.g_eval import Rubric
 from deepeval.models import DeepEvalBaseLLM
@@ -135,25 +137,36 @@ def test_loop_detection_similarity_threshold_change_invalidates_cache():
     )
 
 
-def test_loop_detection_check_flag_change_invalidates_cache():
-    """Disabling a check flag must produce a cache miss."""
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "check_tool_repetition",
+        "check_reasoning_stagnation",
+        "check_call_graph_cycles",
+    ],
+)
+def test_loop_detection_check_flag_change_invalidates_cache(flag):
     cached = _as_read_from_cache_file(
-        Cache.create_metric_configuration(
-            _loop_metric(check_tool_repetition=True)
-        )
+        Cache.create_metric_configuration(_loop_metric())
     )
-    assert not Cache.same_metric_configs(
-        _loop_metric(check_tool_repetition=False), cached
-    )
+    assert not Cache.same_metric_configs(_loop_metric(**{flag: False}), cached)
 
 
-def test_loop_detection_old_cache_entry_misses_on_changed_threshold():
-    """Cache entries written before the new fields were stored must not match
-    when the current metric has a non-default repetition_threshold.
+def test_loop_detection_legacy_cache_misses_with_matching_common_fields():
+    metric = _loop_metric(repetition_threshold=7)
+    current = Cache.create_metric_configuration(metric)
+    assert Cache.same_metric_configs(metric, _as_read_from_cache_file(current))
 
-    Simulates an older cache file where repetition_threshold is absent (None).
-    """
-    old_cached = MetricConfiguration(threshold=0.5)  # no repetition_threshold
-    assert not Cache.same_metric_configs(
-        _loop_metric(repetition_threshold=7), old_cached
+    # Keep all common settings (including include_reason) identical so the
+    # only difference is the missing loop settings in a pre-upgrade file.
+    legacy_json = current.model_dump_json(
+        exclude={
+            "repetition_threshold",
+            "similarity_threshold",
+            "check_tool_repetition",
+            "check_reasoning_stagnation",
+            "check_call_graph_cycles",
+        }
     )
+    legacy = MetricConfiguration.model_validate_json(legacy_json)
+    assert not Cache.same_metric_configs(metric, legacy)
